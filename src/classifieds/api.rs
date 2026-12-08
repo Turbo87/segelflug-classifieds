@@ -22,7 +22,7 @@ impl ClassifiedsApi {
             let feed_items = match self.load_feed(feed_url).await {
                 Ok(items) => items,
                 Err(error) => {
-                    event!(Level::WARN, "Failed to load feed: {error}");
+                    event!(Level::WARN, "Failed to load feed: {error:#}");
                     continue;
                 }
             };
