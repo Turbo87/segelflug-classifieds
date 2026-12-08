@@ -11,9 +11,10 @@ use crate::classifieds::ClassifiedsApi;
 use crate::telegram::TelegramApi;
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
+use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer};
 use tokio::time::Duration;
 use tracing::Level;
-use tracing_subscriber::filter;
+use tracing_subscriber::filter::{self, LevelFilter};
 use tracing_subscriber::prelude::*;
 
 mod app;
@@ -62,12 +63,18 @@ async fn main() -> Result<()> {
         .pretty()
         .with_filter(log_filter);
 
-    let sentry_filter = filter::Targets::new().with_default(Level::INFO);
-    let sentry_layer = sentry::integrations::tracing::layer().with_filter(sentry_filter);
+    let sentry_span_layer = SpanLayer::new().with_filter(LevelFilter::INFO);
+    let sentry_breadcrumb_layer =
+        BreadcrumbLayer::new().with_filter(filter::filter_fn(|metadata| {
+            matches!(*metadata.level(), Level::WARN | Level::INFO)
+        }));
+    let sentry_error_layer = ErrorLayer::new().with_filter(LevelFilter::ERROR);
 
     tracing_subscriber::registry()
         .with(log_layer)
-        .with(sentry_layer)
+        .with(sentry_span_layer)
+        .with(sentry_breadcrumb_layer)
+        .with(sentry_error_layer)
         .init();
 
     let sha = env!("VERGEN_GIT_SHA");
@@ -75,10 +82,7 @@ async fn main() -> Result<()> {
 
     let sentry_dsn = std::env::var("SENTRY_DSN");
     let _guard = sentry_dsn.map(|dsn| {
-        let options = sentry::ClientOptions {
-            release: Some(sha.into()),
-            ..Default::default()
-        };
+        let options = sentry::ClientOptions::new().release(sha);
         sentry::init((dsn, options))
     });
 
