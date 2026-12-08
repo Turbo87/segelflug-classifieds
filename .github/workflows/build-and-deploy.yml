@@ -9,14 +9,19 @@ on:
     branches:
       - main
 
+  # build, but don't deploy, pull requests
+  pull_request: {}
+
 concurrency:
-  group: run
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'run' }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  # renovate: datasource=crate depName=cross versioning=semver
-  CROSS_VERSION: 0.2.5
+  # renovate: datasource=pypi depName=cargo-zigbuild
+  CARGO_ZIGBUILD_VERSION: 0.24.1
+  # renovate: datasource=pypi depName=ziglang
+  ZIG_VERSION: 0.17.1
   TARGETS: armv7-unknown-linux-musleabihf x86_64-unknown-linux-musl
 
 jobs:
@@ -26,12 +31,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
 
-      - run: cargo install cross --vers ${{ env.CROSS_VERSION }}
+      - run: rustup target add ${TARGETS}
 
       - run: |
           for target in ${TARGETS}; do
-            cross build --release --target=${target}
+            uvx --from cargo-zigbuild==${CARGO_ZIGBUILD_VERSION} --with ziglang==${ZIG_VERSION} \
+              cargo-zigbuild zigbuild --release --target=${target}
             mkdir -p ./dist/${target}/
             cp ./target/${target}/release/segelflug-classifieds ./dist/${target}/segelflug-classifieds
           done
@@ -42,6 +51,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
 
     permissions:
       pages: write
