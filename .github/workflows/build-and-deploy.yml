@@ -9,8 +9,11 @@ on:
     branches:
       - main
 
+  # build, but don't deploy, pull requests
+  pull_request: {}
+
 concurrency:
-  group: run
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'run' }}
   cancel-in-progress: true
 
 env:
@@ -48,6 +51,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
 
     permissions:
       pages: write
