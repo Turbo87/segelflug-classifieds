@@ -21,7 +21,6 @@ mod classifieds;
 mod guids;
 mod telegram;
 
-const SOARING_DE_FEED_URL: &str = "https://soaring.de/osclass/index.php?page=search&sFeed=rss";
 const SEGELFLUG_DE_FEED_URL: &str = "https://www.segelflug.de/index.php/de/?option=com_djclassifieds&view=items&format=feed&type=rss";
 
 #[derive(clap::Parser, Debug)]
@@ -97,7 +96,7 @@ async fn main() -> Result<()> {
         .timeout(Duration::from_secs(10))
         .build()?;
 
-    let feed_urls = vec![SOARING_DE_FEED_URL, SEGELFLUG_DE_FEED_URL];
+    let feed_urls = vec![SEGELFLUG_DE_FEED_URL];
     let classifieds = ClassifiedsApi::new(feed_urls, client.clone());
 
     let cwd = std::env::current_dir()?;
