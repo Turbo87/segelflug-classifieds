@@ -2,7 +2,7 @@ use crate::classifieds::{ClassifiedsApi, ClassifiedsDetails, ClassifiedsItem, Cl
 use crate::guids;
 use crate::telegram::TelegramApi;
 use anyhow::Result;
-use rand::Rng;
+use rand::RngExt;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::Duration;
