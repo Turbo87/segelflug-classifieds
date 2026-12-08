@@ -93,7 +93,7 @@ fn parse_dj_classifieds(html: &Html) -> ClassifiedsDetails {
         html.select(&PRICE_UNIT_SELECTOR)
             .next()
             .map(|el| el.text().collect::<String>())
-            .map(|unit| format!("{} {unit}", &val))
+            .map(|unit| format!("{val} {unit}"))
             .unwrap_or(val)
     });
 
