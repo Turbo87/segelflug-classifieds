@@ -19,7 +19,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # renovate: datasource=pypi depName=cargo-zigbuild
-  CARGO_ZIGBUILD_VERSION: 0.24.1
+  CARGO_ZIGBUILD_VERSION: 0.25.1
   # renovate: datasource=pypi depName=ziglang
   ZIG_VERSION: 0.17.1
   TARGETS: armv7-unknown-linux-musleabihf x86_64-unknown-linux-musl
