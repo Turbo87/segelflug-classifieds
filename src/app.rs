@@ -1,6 +1,6 @@
 use crate::classifieds::{ClassifiedsApi, ClassifiedsDetails, ClassifiedsItem, ClassifiedsUser};
 use crate::guids;
-use crate::telegram::TelegramApi;
+use crate::telegram::{may_have_been_delivered, TelegramApi};
 use anyhow::Result;
 use rand::RngExt;
 use std::fmt::Write;
@@ -128,19 +128,18 @@ impl App {
         assert!(self.telegram.is_some());
         let telegram = self.telegram.as_ref().unwrap();
 
-        if let Some(photo_url) = item.photo_url() {
-            if self.send_item_as_photo(item, photo_url).await.is_ok() {
+        let photo_urls = item.photo_url().into_iter().chain(item.thumbnail_url());
+        for photo_url in photo_urls {
+            let Err(error) = self.send_item_as_photo(item, photo_url).await else {
                 return Ok(());
-            }
-        }
-
-        if let Some(image_url) = item.thumbnail_url() {
-            match self.send_item_as_photo(item, image_url).await {
-                Ok(_) => return Ok(()),
-                Err(error) => {
-                    event!(Level::WARN, error = ?error, "Failed to send photo to Telegram");
-                }
             };
+            event!(Level::WARN, error = ?error, "Failed to send photo to Telegram");
+
+            // Another photo could be a duplicate, but the text is still needed
+            // because this photo could also be lost.
+            if may_have_been_delivered(&error) {
+                break;
+            }
         }
 
         telegram.send_message(&item.telegram_text(), None).await?;
@@ -421,10 +420,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sends_thumbnail_and_message_if_photo_request_times_out() {
+    async fn skips_thumbnail_if_photo_request_times_out() {
         let response = message_response().set_delay(Duration::from_secs(60));
         let server = start_server(response).await;
         let sent = send_item(&server, format!("{}/{PHOTO}", server.uri())).await;
-        assert_eq!(sent, [PHOTO, THUMBNAIL, "message"]);
+        assert_eq!(sent, [PHOTO, "message"]);
     }
 }
