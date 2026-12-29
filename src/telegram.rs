@@ -16,9 +16,7 @@ pub struct TelegramApi {
 }
 
 impl TelegramApi {
-    pub fn new<S: Into<String>>(token: S, recipient: S, client: Client) -> Self {
-        let bot = Bot::with_client(token, client.clone());
-
+    pub fn new<S: Into<String>>(bot: Bot, recipient: S, client: Client) -> Self {
         TelegramApi {
             bot,
             client,

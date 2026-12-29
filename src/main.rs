@@ -12,6 +12,7 @@ use crate::telegram::TelegramApi;
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
 use sentry::integrations::tracing::{BreadcrumbLayer, ErrorLayer, SpanLayer};
+use teloxide::Bot;
 use tokio::time::Duration;
 use tracing::Level;
 use tracing_subscriber::filter::{self, LevelFilter};
@@ -108,10 +109,10 @@ async fn main() -> Result<()> {
 
     let guids_path = cwd.join("last-guids.json");
 
-    let telegram = opts
-        .telegram_token
-        .as_ref()
-        .map(|token| TelegramApi::new(token, &opts.telegram_chat_id, client));
+    let telegram = opts.telegram_token.as_ref().map(|token| {
+        let bot = Bot::with_client(token, client.clone());
+        TelegramApi::new(bot, &opts.telegram_chat_id, client)
+    });
 
     let app = App::new(classifieds, guids_path, telegram);
     if opts.watch {
