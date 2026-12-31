@@ -1,6 +1,6 @@
 use crate::classifieds::{ClassifiedsApi, ClassifiedsDetails, ClassifiedsItem, ClassifiedsUser};
 use crate::guids;
-use crate::telegram::TelegramApi;
+use crate::telegram::{may_have_been_delivered, TelegramApi};
 use anyhow::Result;
 use rand::RngExt;
 use std::fmt::Write;
@@ -128,19 +128,18 @@ impl App {
         assert!(self.telegram.is_some());
         let telegram = self.telegram.as_ref().unwrap();
 
-        if let Some(photo_url) = item.photo_url() {
-            if self.send_item_as_photo(item, photo_url).await.is_ok() {
+        let photo_urls = item.photo_url().into_iter().chain(item.thumbnail_url());
+        for photo_url in photo_urls {
+            let Err(error) = self.send_item_as_photo(item, photo_url).await else {
                 return Ok(());
-            }
-        }
-
-        if let Some(image_url) = item.thumbnail_url() {
-            match self.send_item_as_photo(item, image_url).await {
-                Ok(_) => return Ok(()),
-                Err(error) => {
-                    event!(Level::WARN, error = ?error, "Failed to send photo to Telegram");
-                }
             };
+            event!(Level::WARN, error = ?error, "Failed to send photo to Telegram");
+
+            // Another photo could be a duplicate, but the text is still needed
+            // because this photo could also be lost.
+            if may_have_been_delivered(&error) {
+                break;
+            }
         }
 
         telegram.send_message(&item.telegram_text(), None).await?;
@@ -309,5 +308,122 @@ impl ItemWithExtraData<'_> {
         write!(text, "{}", self.link()).unwrap();
 
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::Client;
+    use serde_json::json;
+    use teloxide::Bot;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const PHOTO: &str = "photo";
+    const THUMBNAIL: &str = "thumbnail";
+
+    /// Starts a server that acts as Telegram and as the host of the photos.
+    async fn start_server(send_photo_response: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+
+        for name in [PHOTO, THUMBNAIL] {
+            let response = ResponseTemplate::new(200).set_body_string(name);
+            let mock = Mock::given(path(format!("/{name}"))).respond_with(response);
+            mock.mount(&server).await;
+        }
+
+        let mock = Mock::given(path("/bottoken/SendPhoto")).respond_with(send_photo_response);
+        mock.mount(&server).await;
+
+        let mock = Mock::given(path("/bottoken/SendMessage")).respond_with(message_response());
+        mock.mount(&server).await;
+
+        server
+    }
+
+    fn message_response() -> ResponseTemplate {
+        let chat = json!({ "id": -1, "type": "channel", "title": "" });
+        let message = json!({ "message_id": 1, "date": 0, "chat": chat, "text": "" });
+        ResponseTemplate::new(200).set_body_json(json!({ "ok": true, "result": message }))
+    }
+
+    /// Sends an item with the given photo and a thumbnail, and returns what
+    /// Telegram received, in order.
+    async fn send_item(server: &MockServer, photo_url: String) -> Vec<&'static str> {
+        let client = Client::new();
+        let bot_client = Client::builder().timeout(Duration::from_millis(500));
+        let bot = Bot::with_client("token", bot_client.build().unwrap())
+            .set_api_url(server.uri().parse().unwrap());
+
+        let classifieds = ClassifiedsApi::new(vec![], client.clone());
+        let telegram = TelegramApi::new(bot, "@channel", client);
+        let app = App::new(classifieds, PathBuf::new(), Some(telegram));
+
+        let item = ClassifiedsItem {
+            guid: "guid".into(),
+            title: "title".into(),
+            link: "https://example.com".into(),
+            description: None,
+            image_url: Some(format!("{}/{THUMBNAIL}", server.uri())),
+        };
+        let details = ClassifiedsDetails {
+            description: None,
+            location: None,
+            photo_urls: vec![photo_url],
+            price: None,
+            user_link: None,
+        };
+        let item = ItemWithExtraData {
+            item: &item,
+            details: Some(details),
+            user: None,
+        };
+        app.send_item(&item).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let telegram_requests = requests.iter().filter(|it| it.method == "POST");
+        telegram_requests
+            .map(|request| {
+                let body = String::from_utf8_lossy(&request.body);
+                match request.url.path() {
+                    "/bottoken/SendMessage" => "message",
+                    _ if body.contains(&format!("\r\n{PHOTO}\r\n")) => PHOTO,
+                    _ if body.contains(&format!("\r\n{THUMBNAIL}\r\n")) => THUMBNAIL,
+                    path => panic!("unexpected request to {}: {}", path, body),
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn sends_only_the_photo_if_it_is_accepted() {
+        let server = start_server(message_response()).await;
+        let sent = send_item(&server, format!("{}/{PHOTO}", server.uri())).await;
+        assert_eq!(sent, [PHOTO]);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_thumbnail_and_message_if_photos_are_rejected() {
+        let error = json!({ "ok": false, "error_code": 400, "description": "Bad Request" });
+        let response = ResponseTemplate::new(400).set_body_json(error);
+        let server = start_server(response).await;
+        let sent = send_item(&server, format!("{}/{PHOTO}", server.uri())).await;
+        assert_eq!(sent, [PHOTO, THUMBNAIL, "message"]);
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_thumbnail_if_photo_download_fails() {
+        let server = start_server(message_response()).await;
+        let sent = send_item(&server, "http://127.0.0.1:1".into()).await;
+        assert_eq!(sent, [THUMBNAIL]);
+    }
+
+    #[tokio::test]
+    async fn skips_thumbnail_if_photo_request_times_out() {
+        let response = message_response().set_delay(Duration::from_secs(60));
+        let server = start_server(response).await;
+        let sent = send_item(&server, format!("{}/{PHOTO}", server.uri())).await;
+        assert_eq!(sent, [PHOTO, "message"]);
     }
 }

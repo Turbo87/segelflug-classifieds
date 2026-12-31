@@ -16,9 +16,7 @@ pub struct TelegramApi {
 }
 
 impl TelegramApi {
-    pub fn new<S: Into<String>>(token: S, recipient: S, client: Client) -> Self {
-        let bot = Bot::with_client(token, client.clone());
-
+    pub fn new<S: Into<String>>(bot: Bot, recipient: S, client: Client) -> Self {
         TelegramApi {
             bot,
             client,
@@ -102,5 +100,35 @@ impl TelegramApi {
         }
 
         Err(anyhow!("Maximum number of retries reached"))
+    }
+}
+
+/// Returns `true` if Telegram may have published the message although sending
+/// it failed with the given error.
+///
+/// Telegram can still process a request after the client stops waiting for the
+/// response, for example because of a timeout. If the connection was never
+/// established, or if Telegram answered with an error, there is no message.
+pub fn may_have_been_delivered(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<RequestError>() {
+        Some(RequestError::Network(error)) => !error.is_connect(),
+        Some(RequestError::InvalidJson { .. }) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_connection_means_not_delivered() {
+        let api_url = "http://127.0.0.1:1".parse().unwrap();
+        let bot = Bot::new("token").set_api_url(api_url);
+        let telegram = TelegramApi::new(bot, "@channel", Client::new());
+
+        let error = telegram.send_message("text", None).await.unwrap_err();
+        assert!(error.is::<RequestError>());
+        assert!(!may_have_been_delivered(&error));
     }
 }
