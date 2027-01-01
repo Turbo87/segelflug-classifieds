@@ -10,7 +10,7 @@ build = "build.rs"
 
 [dependencies]
 ammonia = "=4.2.9"
-anyhow = "=1.0.105"
+anyhow = "=1.0.106"
 atomicwrites = "=0.4.4"
 clap = { version = "=4.6.10", features = ["derive", "env", "wrap_help"] }
 lazy_static = "=1.5.1"
@@ -34,5 +34,5 @@ insta = { version = "=1.49.0", features = ["glob"] }
 wiremock = "=0.6.5"
 
 [build-dependencies]
-anyhow = "=1.0.105"
+anyhow = "=1.0.106"
 vergen-gitcl = "=10.2.1"
